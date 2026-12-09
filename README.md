@@ -16,7 +16,8 @@
 
 Official PHP client for the [Pathly](https://pathlyhq.com/en?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php) public `/v1` API.
 Automate [Pathly monitoring](https://pathlyhq.com/en?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php) from Laravel, Symfony or plain
-PHP: HTTP scenarios, maintenance windows, signed webhooks and SLA targets.
+PHP: HTTP scenarios, runs, incidents, Spaces, status pages, SLA objectives and
+their measure, settings, account, members, maintenance windows and signed webhooks.
 
 - Product: [pathlyhq.com](https://pathlyhq.com/en?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php)
 - Developers (EN): [pathlyhq.com/en/developers](https://pathlyhq.com/en/developers?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php)
@@ -32,26 +33,52 @@ export PATHLY_API_TOKEN="sp_…"
 <?php
 use Pathly\Client;
 use Pathly\ScenarioInput;
+use Pathly\SlaTargetInput;
 
 $client = new Client(); // reads PATHLY_API_TOKEN
+
+// One Space per client, site or application.
+$space = $client->createSpace('Acme Shop', 'client');
+
 $scenario = $client->createScenario(new ScenarioInput(
     name: 'Checkout',
     url: 'https://shop.example.com/cart',
     intervalSec: 300,
     expectText: 'Your cart',
-    tags: ['prod', 'payment'],
+    spaceId: $space->id,
 ));
-echo $scenario->id, PHP_EOL;
 
-$chain = $client->createScenario(new ScenarioInput(
-    name: 'Login then /me',
-    intervalSec: 300,
-    httpChain: [
-        ['method' => 'POST', 'url' => 'https://api.example.com/login', 'assertStatus' => 200],
-        ['method' => 'GET', 'url' => 'https://api.example.com/me', 'assertStatus' => 200],
-    ],
-));
-echo $chain->id, PHP_EOL;
+// Run it now, then read the verdict.
+$client->runScenario($scenario->id);
+$latest = $client->listRuns($scenario->id)[0] ?? null;
+echo $latest?->status, ' ', $latest?->latencyMs, PHP_EOL;
+
+// Close an incident with a public postmortem.
+foreach ($client->listIncidents() as $incident) {
+    if ($incident->status === 'open') {
+        $client->updateIncident(
+            $incident->id,
+            status: 'resolved',
+            postmortem: 'CDN cache purged, checkout back at 14:05.',
+            publicPostmortem: true,
+        );
+        break;
+    }
+}
+
+// Publish the status page of the Space.
+$page = $client->createStatusPage(spaceId: $space->id);
+$client->updateStatusPage($page->id, public: true);
+
+// SLA objective, then its measured uptime and error budget.
+$client->upsertSlaTarget(new SlaTargetInput(objectivePct: 99.9, windowDays: 30, monitorId: $scenario->id));
+print_r($client->getSla());
+
+// Plan, quotas, settings and members.
+$account = $client->getAccount();
+echo $account['plan']['name'], PHP_EOL;
+$client->updateSettings(['alertEmails' => ['ops@example.com']]);
+echo count($client->listMembers()), ' members', PHP_EOL;
 ```
 
 ## Why Pathly monitoring
@@ -78,17 +105,27 @@ and [pathlyhq.com/fr/developers](https://pathlyhq.com/fr/developers?utm_source=g
 Never hard-code the token. Prefer the environment or a secret store.
 
 `Client::ping()` calls `GET /v1/usage` and **accepts HTTP 403**: the key is
-valid but lacks `org:read`. Scopes: `scenarios:*`, `alerting:*`,
-`maintenance:*`, `sla:*` — see [pathlyhq.com/en/developers](https://pathlyhq.com/en/developers?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php).
+valid but lacks `org:read`. Scopes: `scenarios:*`, `runs:read`,
+`runs:trigger`, `incidents:*`, `org:*` (Spaces, settings, account), `status:*`,
+`members:read`, `alerting:*`, `maintenance:*`, `sla:*` — see [pathlyhq.com/en/developers](https://pathlyhq.com/en/developers?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php).
 
 ## Resources
 
 | Resource | Methods |
 |---|---|
-| Scenario (HTTP) | `createScenario`, `getScenario`, `updateScenario`, `deleteScenario`, `listScenarios`, `muteScenario` |
+| Scenario (HTTP) | `createScenario`, `getScenario`, `updateScenario`, `deleteScenario`, `listScenarios($spaceId)`, `moveScenarioToSpace`, `muteScenario`, `setScenarioBaseline` |
+| Run | `runScenario`, `listRuns($scenarioId)`, `getRun` (signed screenshot link of a failed step) |
+| Incident | `listIncidents`, `updateIncident` (resolve, reopen, postmortem, publish) |
+| Space | `createSpace`, `getSpace`, `updateSpace`, `archiveSpace`, `listSpaces` |
+| Status page | `createStatusPage`, `getStatusPage`, `updateStatusPage`, `listStatusPages` |
+| SLA | `getSla` (measured), `upsertSlaTarget` (PUT), `getSlaTarget`, `deleteSlaTarget`, `listSlaTargets` |
+| Settings | `getSettings`, `updateSettings` |
+| Account | `getAccount` (organization, plan, quotas) |
+| Member | `listMembers` (read only) |
 | Maintenance window | `createMaintenanceWindow`, `getMaintenanceWindow`, `deleteMaintenanceWindow`, `listMaintenanceWindows` |
 | Webhook | `createWebhook`, `getWebhook`, `deleteWebhook`, `listWebhooks` |
-| SLA target | `upsertSlaTarget` (PUT), `getSlaTarget`, `deleteSlaTarget`, `listSlaTargets` |
+
+`Run` and `Incident` keep the whole API row (snake_case) in `$raw`.
 
 Browser journeys are created in the [Pathly](https://pathlyhq.com/en?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php) console. This
 SDK manages **HTTP** [Pathly monitoring](https://pathlyhq.com/en?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php) scenarios only.
@@ -102,6 +139,8 @@ API never returns the destination URL on read, only `urlFingerprint`.
 - HTTP 429 and 5xx honour `Retry-After` (capped at 90 seconds, four attempts).
 - HTTP 404 raises `NotFoundError` (`Pathly\is_not_found($err)` helper).
 - Runtime: PHP 8.1+, `ext-json` only (no Guzzle required).
+- Tests run the client against a server simulated from the API OpenAPI contract
+  (`tests/fixtures/openapi.json`): a call the contract does not describe fails CI.
 
 ## Development
 
@@ -136,7 +175,7 @@ Examples: [examples/](./examples/). API reference:
 | | |
 |---|---|
 | **Company** | Pathly |
-| **Author** | Simon Raynaud / keyral |
+| **Author** | Pathly |
 
 See [AUTHORS](AUTHORS). Homepage: [pathlyhq.com](https://pathlyhq.com/en?utm_source=github&utm_medium=readme&utm_campaign=pathly-sdk-php).
 

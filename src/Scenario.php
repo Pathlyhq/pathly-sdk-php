@@ -31,6 +31,7 @@ final class Scenario
         public ?string $mutedUntil = null,
         public ?string $scenarioFingerprint = null,
         public ?string $createdAt = null,
+        public ?string $spaceId = null,
     ) {
     }
 
@@ -58,6 +59,7 @@ final class Scenario
             mutedUntil: isset($data['mutedUntil']) && is_string($data['mutedUntil']) ? $data['mutedUntil'] : null,
             scenarioFingerprint: isset($data['scenarioFingerprint']) && is_string($data['scenarioFingerprint']) ? $data['scenarioFingerprint'] : null,
             createdAt: isset($data['createdAt']) && is_string($data['createdAt']) ? $data['createdAt'] : null,
+            spaceId: isset($data['spaceId']) && is_string($data['spaceId']) ? $data['spaceId'] : null,
         );
     }
 }

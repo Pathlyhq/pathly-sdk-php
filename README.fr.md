@@ -29,15 +29,55 @@ export PATHLY_API_TOKEN="sp_…"
 ```
 
 ```php
+<?php
 use Pathly\Client;
 use Pathly\ScenarioInput;
+use Pathly\SlaTargetInput;
 
-$client = new Client();
+$client = new Client(); // lit PATHLY_API_TOKEN
+
+// Un Espace par client, site ou application.
+$space = $client->createSpace('Acme Shop', 'client');
+
 $scenario = $client->createScenario(new ScenarioInput(
     name: 'Checkout',
     url: 'https://shop.example.com/cart',
     intervalSec: 300,
+    expectText: 'Your cart',
+    spaceId: $space->id,
 ));
+
+// Lancer maintenant, puis lire le verdict.
+$client->runScenario($scenario->id);
+$latest = $client->listRuns($scenario->id)[0] ?? null;
+echo $latest?->status, ' ', $latest?->latencyMs, PHP_EOL;
+
+// Clore un incident avec un constat public.
+foreach ($client->listIncidents() as $incident) {
+    if ($incident->status === 'open') {
+        $client->updateIncident(
+            $incident->id,
+            status: 'resolved',
+            postmortem: 'Cache CDN purgé, paiement rétabli à 14 h 05.',
+            publicPostmortem: true,
+        );
+        break;
+    }
+}
+
+// Publier la page de statut de l’Espace.
+$page = $client->createStatusPage(spaceId: $space->id);
+$client->updateStatusPage($page->id, public: true);
+
+// Objectif SLA, puis disponibilité mesurée et budget d’erreur.
+$client->upsertSlaTarget(new SlaTargetInput(objectivePct: 99.9, windowDays: 30, monitorId: $scenario->id));
+print_r($client->getSla());
+
+// Offre, quotas, réglages et membres.
+$account = $client->getAccount();
+echo $account['plan']['name'], PHP_EOL;
+$client->updateSettings(['alertEmails' => ['ops@example.com']]);
+echo count($client->listMembers()), ' membres', PHP_EOL;
 ```
 
 ## Authentification
@@ -53,6 +93,21 @@ Documentation : [pathlyhq.com/fr/developers](https://pathlyhq.com/fr/developers)
 Les parcours navigateur se créent dans la console [Pathly](https://pathlyhq.com).
 Ce SDK couvre les scénarios **HTTP** de [Pathly monitoring](https://pathlyhq.com).
 Le secret webhook n’est renvoyé qu’à la création.
+
+## Ressources
+
+| Ressource | Méthodes |
+|---|---|
+| Scénario | `createScenario`, `getScenario`, `updateScenario`, `deleteScenario`, `listScenarios($spaceId)`, `moveScenarioToSpace`, `muteScenario`, `setScenarioBaseline` |
+| Exécution | `runScenario`, `listRuns($scenarioId)`, `getRun` |
+| Incident | `listIncidents`, `updateIncident` |
+| Espace | `createSpace`, `getSpace`, `updateSpace`, `archiveSpace`, `listSpaces` |
+| Page de statut | `createStatusPage`, `getStatusPage`, `updateStatusPage`, `listStatusPages` |
+| SLA | `getSla`, `upsertSlaTarget`, `getSlaTarget`, `deleteSlaTarget`, `listSlaTargets` |
+| Réglages, compte, membres | `getSettings`, `updateSettings`, `getAccount`, `listMembers` |
+
+Les tests exécutent le client contre un serveur simulé à partir du contrat
+OpenAPI de l’API (`tests/fixtures/openapi.json`).
 
 ## Développement
 
@@ -87,7 +142,7 @@ Liens : [pathlyhq.com](https://pathlyhq.com),
 | | |
 |---|---|
 | **Entreprise** | Pathly |
-| **Auteur** | Simon Raynaud / keyral |
+| **Auteur** | Pathly |
 
 Voir [AUTHORS](AUTHORS). Site : [pathlyhq.com](https://pathlyhq.com).
 

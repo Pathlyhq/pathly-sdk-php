@@ -28,6 +28,8 @@ final class ScenarioInput
         public ?bool $enabled = null,
         /** @var list<array<string, mixed>>|null */
         public ?array $httpChain = null,
+        /** Space to file the scenario in; use Client::moveScenarioToSpace() to take it out. */
+        public ?string $spaceId = null,
     ) {
     }
 
@@ -51,6 +53,7 @@ final class ScenarioInput
             'cron' => $this->cron,
             'enabled' => $this->enabled,
             'httpChain' => $this->httpChain,
+            'spaceId' => $this->spaceId,
         ]);
     }
 }
