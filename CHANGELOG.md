@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0](https://github.com/Pathlyhq/pathly-sdk-php/compare/v0.2.0...v0.3.0) (2026-12-09)
+
+
+### Features
+
+* runs, incidents, Spaces, status pages, settings, account, members and SLA (0.2.0) ([86f82d8](https://github.com/Pathlyhq/pathly-sdk-php/commit/86f82d86c7f1b43c94169459f514940b8719d0de))
+
+
+### Miscellaneous Chores
+
+* publish Pathly integration package ([120d04b](https://github.com/Pathlyhq/pathly-sdk-php/commit/120d04ba6e81613a1913596b77f6020d2f765d14))
+
 ## 0.2.0 — 2026-12-09
 
 ### Added
