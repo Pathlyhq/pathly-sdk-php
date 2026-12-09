@@ -19,14 +19,9 @@
   },
   "authors": [
     {
-      "name": "Simon Raynaud",
-      "homepage": "https://pathlyhq.com",
-      "role": "Author / keyral"
-    },
-    {
       "name": "Pathly",
-      "homepage": "https://pathlyhq.com",
-      "role": "Company"
+      "email": "devs@pathlyhq.com",
+      "homepage": "https://pathlyhq.com"
     }
   ],
   "require": {

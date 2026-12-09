@@ -34,16 +34,52 @@ export PATHLY_API_TOKEN="sp_…"
 <?php
 use Pathly\Client;
 use Pathly\ScenarioInput;
+use Pathly\SlaTargetInput;
 
-$client = new Client(); // reads PATHLY_API_TOKEN
+$client = new Client(); // lee PATHLY_API_TOKEN
+
+// Un Espacio por cliente, sitio o aplicación.
+$space = $client->createSpace('Acme Shop', 'client');
+
 $scenario = $client->createScenario(new ScenarioInput(
     name: 'Checkout',
     url: 'https://shop.example.com/cart',
     intervalSec: 300,
     expectText: 'Your cart',
-    tags: ['prod', 'payment'],
+    spaceId: $space->id,
 ));
-echo $scenario->id, PHP_EOL;
+
+// Ejecutar ahora y leer el veredicto.
+$client->runScenario($scenario->id);
+$latest = $client->listRuns($scenario->id)[0] ?? null;
+echo $latest?->status, ' ', $latest?->latencyMs, PHP_EOL;
+
+// Cerrar un incidente con un informe público.
+foreach ($client->listIncidents() as $incident) {
+    if ($incident->status === 'open') {
+        $client->updateIncident(
+            $incident->id,
+            status: 'resolved',
+            postmortem: 'Caché CDN purgada, pago restablecido a las 14:05.',
+            publicPostmortem: true,
+        );
+        break;
+    }
+}
+
+// Publicar la página de estado del Espacio.
+$page = $client->createStatusPage(spaceId: $space->id);
+$client->updateStatusPage($page->id, public: true);
+
+// Objetivo SLA, luego disponibilidad medida y presupuesto de error.
+$client->upsertSlaTarget(new SlaTargetInput(objectivePct: 99.9, windowDays: 30, monitorId: $scenario->id));
+print_r($client->getSla());
+
+// Plan, cuotas, ajustes y miembros.
+$account = $client->getAccount();
+echo $account['plan']['name'], PHP_EOL;
+$client->updateSettings(['alertEmails' => ['ops@example.com']]);
+echo count($client->listMembers()), ' miembros', PHP_EOL;
 ```
 
 ## Por qué Pathly monitoring
@@ -79,10 +115,17 @@ válida pero carece de `org:read`. Scopes: `scenarios:*`, `alerting:*`,
 
 | Recurso | Métodos |
 |---|---|
-| Escenario (HTTP) | `createScenario`, `getScenario`, `updateScenario`, `deleteScenario`, `listScenarios`, `muteScenario` |
+| Escenario (HTTP) | `createScenario`, `getScenario`, `updateScenario`, `deleteScenario`, `listScenarios($spaceId)`, `moveScenarioToSpace`, `muteScenario`, `setScenarioBaseline` |
+| Ejecución | `runScenario`, `listRuns($scenarioId)`, `getRun` (enlace firmado a la captura del paso fallido) |
+| Incidente | `listIncidents`, `updateIncident` (cerrar, reabrir, informe, publicar) |
+| Espacio | `createSpace`, `getSpace`, `updateSpace`, `archiveSpace`, `listSpaces` |
+| Página de estado | `createStatusPage`, `getStatusPage`, `updateStatusPage`, `listStatusPages` |
+| SLA | `getSla` (medición), `upsertSlaTarget` (PUT), `getSlaTarget`, `deleteSlaTarget`, `listSlaTargets` |
+| Ajustes | `getSettings`, `updateSettings` |
+| Cuenta | `getAccount` (organización, plan, cuotas) |
+| Miembro | `listMembers` (solo lectura) |
 | Ventana de mantenimiento | `createMaintenanceWindow`, `getMaintenanceWindow`, `deleteMaintenanceWindow`, `listMaintenanceWindows` |
 | Webhook | `createWebhook`, `getWebhook`, `deleteWebhook`, `listWebhooks` |
-| Objetivo SLA | `upsertSlaTarget` (PUT), `getSlaTarget`, `deleteSlaTarget`, `listSlaTargets` |
 
 Los recorridos de navegador se crean en la consola [Pathly](https://pathlyhq.com).
 Este SDK gestiona solo escenarios **HTTP** de [Pathly monitoring](https://pathlyhq.com).
@@ -132,7 +175,7 @@ Ejemplos: [examples/](./examples/). Referencia API:
 | | |
 |---|---|
 | **Empresa** | Pathly |
-| **Autor** | Simon Raynaud / keyral |
+| **Autor** | Pathly |
 
 Véase [AUTHORS](AUTHORS). Sitio: [pathlyhq.com](https://pathlyhq.com).
 

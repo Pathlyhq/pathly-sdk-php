@@ -119,7 +119,8 @@ final class Client
     ): ?array {
         $payload = null;
         if ($body !== null) {
-            $encoded = json_encode($body, JSON_THROW_ON_ERROR);
+            // An empty PHP array would encode as a JSON list; the API wants an object.
+            $encoded = json_encode($body === [] ? new \stdClass() : $body, JSON_THROW_ON_ERROR);
             $payload = $encoded;
         }
 
@@ -265,13 +266,33 @@ final class Client
         $this->request('DELETE', '/v1/scenarios/' . rawurlencode($scenarioId), null, null, false);
     }
 
-    /** @return list<Scenario> */
-    public function listScenarios(): array
+    /**
+     * All scenarios, or those of one Space with $spaceId.
+     *
+     * @return list<Scenario>
+     */
+    public function listScenarios(?string $spaceId = null): array
     {
         return array_map(
             static fn (array $item): Scenario => Scenario::fromArray($item),
-            $this->listPaged('/v1/scenarios'),
+            $this->listPaged('/v1/scenarios', $spaceId !== null ? ['space_id' => $spaceId] : []),
         );
+    }
+
+    /** File a scenario in a Space, or take it out of its Space with null. */
+    public function moveScenarioToSpace(string $scenarioId, ?string $spaceId): Scenario
+    {
+        $out = $this->request('PATCH', '/v1/scenarios/' . rawurlencode($scenarioId), ['spaceId' => $spaceId]);
+
+        return Scenario::fromArray($out ?? []);
+    }
+
+    /** Make the last successful run the comparison baseline; returns its id. */
+    public function setScenarioBaseline(string $scenarioId): string
+    {
+        $out = $this->request('POST', '/v1/scenarios/' . rawurlencode($scenarioId) . '/baseline');
+
+        return (string) ($out['baselineRunId'] ?? '');
     }
 
     public function muteScenario(string $scenarioId, ?string $mutedUntil = null): void
@@ -282,6 +303,201 @@ final class Client
             ['mutedUntil' => $mutedUntil],
             null,
             false,
+        );
+    }
+
+    // ------------------------------------------------------------------- Runs
+
+    /**
+     * Queue a run now. Poll listRuns() or getRun() for the verdict.
+     *
+     * @return array{ok?: bool, queued?: bool, jobId?: ?string}
+     */
+    public function runScenario(string $scenarioId): array
+    {
+        /** @var array{ok?: bool, queued?: bool, jobId?: ?string} $out */
+        $out = $this->request('POST', '/v1/scenarios/' . rawurlencode($scenarioId) . '/run') ?? [];
+
+        return $out;
+    }
+
+    /**
+     * Runs, most recent first, across every page.
+     *
+     * @return list<Run>
+     */
+    public function listRuns(?string $scenarioId = null): array
+    {
+        return array_map(
+            static fn (array $item): Run => Run::fromArray($item),
+            $this->listPaged('/v1/runs', $scenarioId !== null ? ['scenarioId' => $scenarioId] : []),
+        );
+    }
+
+    /** One run, its verdict and, on failure, a signed screenshot link. */
+    public function getRun(string $runId): Run
+    {
+        return Run::fromArray($this->request('GET', '/v1/runs/' . rawurlencode($runId)) ?? []);
+    }
+
+    // -------------------------------------------------------------- Incidents
+
+    /** @return list<Incident> */
+    public function listIncidents(): array
+    {
+        return array_map(
+            static fn (array $item): Incident => Incident::fromArray($item),
+            $this->listPaged('/v1/incidents'),
+        );
+    }
+
+    /** Resolve or reopen an incident, or write and publish its postmortem. */
+    public function updateIncident(
+        string $incidentId,
+        ?string $status = null,
+        ?string $postmortem = null,
+        ?bool $publicPostmortem = null,
+    ): Incident {
+        $out = $this->request('PATCH', '/v1/incidents/' . rawurlencode($incidentId), omit_null([
+            'status' => $status,
+            'postmortem' => $postmortem,
+            'publicPostmortem' => $publicPostmortem,
+        ]));
+        $item = $out['item'] ?? [];
+
+        return Incident::fromArray(is_array($item) ? $item : []);
+    }
+
+    // ---------------------------------------------------------------- Members
+
+    /** @return list<Member> */
+    public function listMembers(): array
+    {
+        return array_map(
+            static fn (array $item): Member => Member::fromArray($item),
+            $this->listAll('/v1/members'),
+        );
+    }
+
+    // ----------------------------------------------------------------- Spaces
+
+    /** @return list<Space> */
+    public function listSpaces(): array
+    {
+        return array_map(
+            static fn (array $item): Space => Space::fromArray($item),
+            $this->listAll('/v1/spaces'),
+        );
+    }
+
+    /** @param 'client'|'site'|'application'|null $kind */
+    public function createSpace(string $name, ?string $kind = null): Space
+    {
+        $out = $this->request('POST', '/v1/spaces', omit_null(['name' => $name, 'kind' => $kind]));
+
+        return Space::fromArray($out ?? []);
+    }
+
+    /** One Space with the ids of its scenarios. */
+    public function getSpace(string $spaceId): Space
+    {
+        return Space::fromArray($this->request('GET', '/v1/spaces/' . rawurlencode($spaceId)) ?? []);
+    }
+
+    /** @param 'client'|'site'|'application'|null $kind */
+    public function updateSpace(string $spaceId, ?string $name = null, ?string $kind = null): Space
+    {
+        $out = $this->request('PATCH', '/v1/spaces/' . rawurlencode($spaceId), omit_null(['name' => $name, 'kind' => $kind]));
+
+        return Space::fromArray($out ?? []);
+    }
+
+    /** Archive a Space. Its scenarios stay in the organization. */
+    public function archiveSpace(string $spaceId): void
+    {
+        $this->request('DELETE', '/v1/spaces/' . rawurlencode($spaceId), null, null, false);
+    }
+
+    // ----------------------------------------------------------- Status pages
+
+    /** @return list<StatusPage> */
+    public function listStatusPages(): array
+    {
+        return array_map(
+            static fn (array $item): StatusPage => StatusPage::fromArray($item),
+            $this->listAll('/v1/status-pages'),
+        );
+    }
+
+    /** Create the organization page, or a Space page with $spaceId. */
+    public function createStatusPage(
+        ?string $spaceId = null,
+        ?string $slug = null,
+        ?bool $public = null,
+        ?string $idempotencyKey = null,
+    ): StatusPage {
+        $out = $this->request(
+            'POST',
+            '/v1/status-pages',
+            omit_null(['spaceId' => $spaceId, 'slug' => $slug, 'public' => $public]),
+            $idempotencyKey ?? new_idempotency_key(),
+        );
+
+        return StatusPage::fromArray($out ?? []);
+    }
+
+    public function getStatusPage(string $pageId): StatusPage
+    {
+        return StatusPage::fromArray($this->request('GET', '/v1/status-pages/' . rawurlencode($pageId)) ?? []);
+    }
+
+    /** Publish, unpublish or rename a status page. */
+    public function updateStatusPage(string $pageId, ?bool $public = null, ?string $slug = null): StatusPage
+    {
+        $out = $this->request('PATCH', '/v1/status-pages/' . rawurlencode($pageId), omit_null(['public' => $public, 'slug' => $slug]));
+
+        return StatusPage::fromArray($out ?? []);
+    }
+
+    // ------------------------------------------------------ Settings, account
+
+    /** @return array<string, mixed> */
+    public function getSettings(): array
+    {
+        return Fields::map($this->request('GET', '/v1/settings') ?? [], 'settings');
+    }
+
+    /**
+     * Change the given settings only, keyed by their API names (alertEmails...).
+     *
+     * @param array<string, mixed> $changes
+     * @return array<string, mixed>
+     */
+    public function updateSettings(array $changes): array
+    {
+        return Fields::map($this->request('PATCH', '/v1/settings', $changes) ?? [], 'settings');
+    }
+
+    /**
+     * Organization (or the Space of a Space key), plan and quotas.
+     *
+     * @return array<string, mixed>
+     */
+    public function getAccount(): array
+    {
+        return $this->request('GET', '/v1/account') ?? [];
+    }
+
+    /**
+     * Every SLA objective with its measured uptime and error budget.
+     *
+     * @return list<SlaStatus>
+     */
+    public function getSla(): array
+    {
+        return array_map(
+            static fn (array $item): SlaStatus => SlaStatus::fromArray($item),
+            $this->listAll('/v1/sla'),
         );
     }
 
@@ -313,7 +529,7 @@ final class Client
     {
         return array_map(
             static fn (array $item): MaintenanceWindow => MaintenanceWindow::fromArray($item),
-            $this->listPaged('/v1/maintenance-windows'),
+            $this->listAll('/v1/maintenance-windows'),
         );
     }
 
@@ -345,7 +561,7 @@ final class Client
     {
         return array_map(
             static fn (array $item): Webhook => Webhook::fromArray($item),
-            $this->listPaged('/v1/webhooks'),
+            $this->listAll('/v1/webhooks'),
         );
     }
 
@@ -377,19 +593,48 @@ final class Client
     {
         return array_map(
             static fn (array $item): SlaTarget => SlaTarget::fromArray($item),
-            $this->listPaged('/v1/sla-targets'),
+            $this->listAll('/v1/sla-targets'),
         );
     }
 
     /**
+     * Lists the API returns whole, without limit or cursor.
+     *
      * @return list<array<string, mixed>>
      */
-    private function listPaged(string $base): array
+    private function listAll(string $path): array
+    {
+        $out = $this->request('GET', $path) ?? [];
+
+        return self::rows($out['items'] ?? []);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function rows(mixed $batch): array
+    {
+        $items = [];
+        if (is_array($batch)) {
+            foreach ($batch as $row) {
+                if (is_array($row)) {
+                    /** @var array<string, mixed> $row */
+                    $items[] = $row;
+                }
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * @param array<string, string> $filters
+     * @return list<array<string, mixed>>
+     */
+    private function listPaged(string $base, array $filters = []): array
     {
         $items = [];
         $cursor = '';
         for ($page = 0; $page < self::MAX_PAGES; $page++) {
-            $query = ['limit' => (string) self::PAGE_SIZE];
+            $query = $filters + ['limit' => (string) self::PAGE_SIZE];
             if ($cursor !== '') {
                 $query['cursor'] = $cursor;
             }
